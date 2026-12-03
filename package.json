@@ -1,0 +1,23 @@
+{
+  "name": "ess-attendance-bot",
+  "version": "1.0.0",
+  "description": "Automated ESS Attendance Check-In (9 AM) & Check-Out (6 PM) bot with Telegram and Local Web approval notifications",
+  "main": "src/index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/index.js",
+    "inspect": "node src/inspect.js",
+    "test-checkin": "node src/index.js --trigger checkin",
+    "test-checkout": "node src/index.js --trigger checkout"
+  },
+  "dependencies": {
+    "@sparticuz/chromium": "^158.0.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "node-cron": "^3.0.3",
+    "node-notifier": "^10.0.1",
+    "node-telegram-bot-api": "^0.66.0",
+    "playwright": "^1.49.1",
+    "playwright-core": "^1.65.1"
+  }
+}

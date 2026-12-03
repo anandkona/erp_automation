@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESS Attendance Approval Bot</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: #0f172a; color: #f8fafc; padding: 32px 20px;
+    }
+    .container { max-width: 920px; margin: 0 auto; }
+    .header {
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid #334155; padding-bottom: 16px; margin-bottom: 24px;
+      flex-wrap: wrap; gap: 12px;
+    }
+    .badge {
+      font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+      background: #1e293b; border: 1px solid #334155; color: #38bdf8;
+    }
+    .badge.dry { color: #fbbf24; border-color: #f59e0b; }
+    .badge.live { color: #4ade80; border-color: #16a34a; }
+    .card {
+      background: #1e293b; border: 1px solid #334155; border-radius: 10px;
+      padding: 20px; margin-bottom: 20px;
+    }
+    .pending-card {
+      border: 2px solid #3b82f6; background: linear-gradient(135deg, #1e293b 0%, #172554 100%);
+    }
+    .btn {
+      padding: 10px 18px; border: none; border-radius: 8px; font-weight: 700;
+      cursor: pointer; font-size: 14px; transition: opacity 0.15s;
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-approve { background: #16a34a; color: #fff; }
+    .btn-reject { background: #dc2626; color: #fff; }
+    .btn-secondary { background: #334155; color: #e2e8f0; }
+    .actions { display: flex; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+    .history-item {
+      border-bottom: 1px solid #334155; padding: 14px 0;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .history-item:last-child { border-bottom: none; }
+    .status-pill {
+      font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px; text-transform: uppercase;
+    }
+    .status-completed, .status-dry_run_ok { background: #064e3b; color: #6ee7b7; }
+    .status-failed { background: #7f1d1d; color: #fca5a5; }
+    .status-skipped, .status-expired { background: #334155; color: #cbd5e1; }
+    a { color: #38bdf8; }
+    .muted { color: #94a3b8; font-size: 13px; }
+    .shot { max-width: 100%; border-radius: 8px; border: 1px solid #334155; margin-top: 8px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .stat-box { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 12px 14px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <h1 style="margin: 0; font-size: 24px;">ESS Attendance Approval Bot</h1>
+        <div class="muted" id="scheduleInfo">Loading schedule...</div>
+      </div>
+      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+        <span id="envBadge" class="badge">...</span>
+        <span id="modeBadge" class="badge">...</span>
+      </div>
+    </div>
+
+    <div class="grid-2" id="configSummary"></div>
+    <div id="pendingContainer"></div>
+    <div id="lastResultContainer"></div>
+
+    <div class="card">
+      <h2 style="margin: 0 0 8px 0; font-size: 17px;">Manual Trigger / Test Flow</h2>
+      <div class="muted">Creates an approval prompt right now (notifies Telegram & shows Approve/Skip below).</div>
+      <div class="actions">
+        <button class="btn btn-secondary" onclick="trigger('checkin')">☀️ Request Check-In Approval</button>
+        <button class="btn btn-secondary" onclick="trigger('checkout')">🌙 Request Check-Out Approval</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin: 0 0 12px 0; font-size: 17px;">Recent Activity</h2>
+      <div id="historyList" class="muted">No activity recorded yet.</div>
+    </div>
+  </div>
+
+  <script>
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlToken = urlParams.get('token');
+    let latestResult = null;
+    let isBusy = false;
+
+    async function fetchState() {
+      const qs = urlToken ? `?token=${encodeURIComponent(urlToken)}` : '';
+      const res = await fetch('/api/status' + qs);
+      const data = await res.json();
+      render(data);
+    }
+
+    function render(state) {
+      const envBadge = document.getElementById('envBadge');
+      envBadge.textContent = state.isVercel ? 'VERCEL LIVE' : 'LOCAL';
+
+      const badge = document.getElementById('modeBadge');
+      badge.textContent = state.dryRun ? 'DRY RUN MODE' : 'LIVE MODE';
+      badge.className = 'badge ' + (state.dryRun ? 'dry' : 'live');
+
+      document.getElementById('scheduleInfo').textContent =
+        `Mon–Fri • Check-In: 9:00 AM IST | Check-Out: 6:00 PM IST (${state.schedule.timezone})`;
+
+      document.getElementById('configSummary').innerHTML = `
+        <div class="stat-box">
+          <div class="muted">Target ESS Portal</div>
+          <div style="font-size:13px; margin-top:4px; word-break:break-all;"><a href="${state.essUrl}" target="_blank">${state.essUrl}</a></div>
+        </div>
+        <div class="stat-box">
+          <div class="muted">Integrations</div>
+          <div style="font-size:13px; margin-top:4px;">
+            Telegram: <strong style="color:${state.telegramConfigured ? '#4ade80' : '#fbbf24'}">${state.telegramConfigured ? 'Connected' : 'Not Configured'}</strong> •
+            ESS Login: <strong style="color:${state.credentialsConfigured ? '#4ade80' : '#fbbf24'}">${state.credentialsConfigured ? 'Configured' : 'Missing in Env'}</strong>
+          </div>
+        </div>
+      `;
+
+      const pending = state.tokenPending || state.pending;
+      const pendingBox = document.getElementById('pendingContainer');
+      if (isBusy || state.isExecuting) {
+        pendingBox.innerHTML = `
+          <div class="card pending-card">
+            <h2 style="margin:0 0 8px 0;">⏳ Executing on ESS Portal...</h2>
+            <div class="muted">Playwright Chromium is opening the ESS attendance page. This takes ~5–15 seconds.</div>
+          </div>`;
+      } else if (pending) {
+        const exp = new Date(pending.expiresAt).toLocaleTimeString();
+        const approveArg = pending.token ? `token: '${pending.token}'` : `id: '${pending.id}'`;
+        pendingBox.innerHTML = `
+          <div class="card pending-card">
+            <h2 style="margin:0 0 6px 0;">🔔 Approval Required: ${pending.label}</h2>
+            <div class="muted">Source: ${pending.source} • Expires at ${exp}</div>
+            <div class="actions">
+              <button class="btn btn-approve" onclick="approve({${approveArg}})">✅ Approve & Execute</button>
+              <button class="btn btn-reject" onclick="rejectReq({${approveArg}})">❌ Skip Today</button>
+            </div>
+          </div>`;
+      } else {
+        pendingBox.innerHTML = `
+          <div class="card">
+            <div class="muted">No pending confirmation requests right now. Next automated prompt runs Mon–Fri at 9:00 AM / 6:00 PM IST.</div>
+          </div>`;
+      }
+
+      const lastBox = document.getElementById('lastResultContainer');
+      if (latestResult) {
+        lastBox.innerHTML = `
+          <div class="card">
+            <div style="font-weight:700; margin-bottom:6px;">Latest Execution Result <span class="status-pill status-${latestResult.status}">${latestResult.status}</span></div>
+            <div class="muted">${latestResult.message || ''}</div>
+            ${latestResult.screenshotDataUrl ? `<img class="shot" src="${latestResult.screenshotDataUrl}" alt="ESS Result Screenshot" />` : ''}
+          </div>`;
+      } else {
+        lastBox.innerHTML = '';
+      }
+
+      const historyEl = document.getElementById('historyList');
+      if (!state.history || state.history.length === 0) {
+        historyEl.innerHTML = '<div class="muted">No activity recorded yet.</div>';
+      } else {
+        historyEl.innerHTML = state.history.map((item) => `
+          <div class="history-item">
+            <div style="display:flex; justify-content:space-between; gap:12px; align-items:flex-start;">
+              <div>
+                <div style="font-weight: 700; font-size: 14px;">
+                  ${(item.actionType || '').toUpperCase()}
+                  <span class="status-pill status-${item.status}">${item.status}</span>
+                </div>
+                <div class="muted" style="margin-top: 4px;">${item.message || ''}</div>
+                <div class="muted" style="font-size: 11px; margin-top: 4px;">${new Date(item.recordedAt).toLocaleString()}</div>
+              </div>
+              ${item.screenshotName && !state.isVercel ? `<a href="/screenshots/${item.screenshotName}" target="_blank" style="font-size:12px; white-space:nowrap;">View Screenshot</a>` : ''}
+            </div>
+          </div>
+        `).join('');
+      }
+    }
+
+    async function trigger(actionType) {
+      const res = await fetch('/api/trigger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actionType }),
+      });
+      const data = await res.json();
+      if (data.pending && data.pending.token) {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set('token', data.pending.token);
+        window.history.replaceState({}, '', nextUrl.toString());
+        window.location.reload();
+        return;
+      }
+      fetchState();
+    }
+
+    async function approve(payload) {
+      isBusy = true;
+      fetchState();
+      try {
+        const res = await fetch('/api/approve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        latestResult = await res.json();
+        if (urlToken) {
+          const clean = new URL(window.location.href);
+          clean.searchParams.delete('token');
+          window.history.replaceState({}, '', clean.toString());
+        }
+      } finally {
+        isBusy = false;
+        fetchState();
+      }
+    }
+
+    async function rejectReq(payload) {
+      const res = await fetch('/api/reject', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      latestResult = await res.json();
+      if (urlToken) {
+        const clean = new URL(window.location.href);
+        clean.searchParams.delete('token');
+        window.history.replaceState({}, '', clean.toString());
+      }
+      fetchState();
+    }
+
+    fetchState();
+    setInterval(() => { if (!isBusy) fetchState(); }, 5000);
+  </script>
+</body>
+</html>

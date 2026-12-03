@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 60,
+      "memory": 1024
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index.js"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/checkin",
+      "schedule": "30 3 * * 1-5"
+    },
+    {
+      "path": "/api/cron/checkout",
+      "schedule": "30 12 * * 1-5"
+    }
+  ]
+}
